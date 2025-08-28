@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Blueprint Browser</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Include the Fuse.js library for fuzzy searching -->
+    <script src="https://cdn.jsdelivr.net/npm/fuse.js/dist/fuse.js"></script>
+    <!-- Include JSZip and FileSaver for creating and downloading the ZIP file -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+    <style>
+        /* General dark theme styles */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1a202c; /* Dark background */
+            color: #e2e8f0; /* Light text color */
+            padding-top: 5rem; /* Space for the fixed header */
+        }
+        .container {
+            max-width: 90%;
+            margin: auto;
+        }
+        .blueprint-card {
+            position: relative;
+            background-color: #2d3748; /* Darker card background */
+            border: 1px solid #4a5568;
+            border-radius: 0.75rem;
+            padding: 1rem;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            transition: transform 0.2s;
+        }
+        .blueprint-card:hover {
+            transform: translateY(-5px);
+        }
+        .file-upload-container {
+            border: 2px dashed #4a5568; /* Lighter dashed border for visibility */
+            border-radius: 0.75rem;
+            transition: background-color 0.2s;
+        }
+        .file-upload-container.drag-over {
+            background-color: #2d3748; /* Dark hover color */
+        }
+        .download-btn {
+            background-color: #3b82f6;
+            color: white;
+            padding: 0.5rem 1rem;
+            border-radius: 0.5rem;
+            transition-colors: 0.2s;
+        }
+        .download-btn:hover {
+            background-color: #2563eb;
+        }
+        input[type="text"], input[type="password"] {
+            background-color: #4a5568; /* Darker input background */
+            color: #e2e8f0; /* Light text color */
+            border-color: #4a5568;
+        }
+        input[type="text"]::placeholder, input[type="password"]::placeholder {
+            color: #a0aec0; /* Lighter placeholder text */
+        }
+        .thumbnail-img {
+            max-width: 100%;
+            height: auto;
+            border-radius: 0.5rem;
+            margin-bottom: 1rem;
+        }
+
+        /* --- Text Truncation CSS --- */
+        /*
+        This is the key to truncating the description text on the main view.
+        - `white-space: nowrap;` prevents the text from wrapping to the next line.
+        - `overflow: hidden;` hides any text that overflows its container.
+        - `text-overflow: ellipsis;` adds the "..." at the end of the truncated text.
+        */
+        .truncate-text {
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        /* The details modal description needs to wrap, so it does NOT use the truncate-text class */
+        .modal-description-text {
+            word-wrap: break-word;
+            white-space: pre-wrap;
+        }
+    </style>
+</head>
+<body>
+    <!-- Fixed top menu with dark theme -->
+    <header class="fixed top-0 left-0 w-full z-10 p-4 bg-blue-700 text-white shadow-lg">
+        <div class="container mx-auto flex flex-col md:flex-row justify-between items-center space-y-4 md:space-y-0">
+            <div class="flex items-center space-x-6 w-full md:w-auto">
+                <div class="text-2xl font-bold">Blueprint Browser</div>
+                <nav class="flex space-x-4">
+                    <button id="nav-view-blueprints" class="px-4 py-2 rounded-lg hover:bg-blue-600 transition-colors">View Blueprints</button>
+                    <button id="nav-upload-blueprint" class="px-4 py-2 rounded-lg hover:bg-blue-600 transition-colors">Upload Blueprint</button>
+                    <!-- New button to download all blueprints as a ZIP file -->
+                    <button id="nav-download-all" class="px-4 py-2 rounded-lg hover:bg-blue-600 transition-colors">Download All</button>
+                </nav>
+            </div>
+            <div class="w-full md:w-auto">
+                <input type="text" id="search-bar" placeholder="Search blueprints..." class="w-full p-2 border border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-white">
+            </div>
+        </div>
+    </header>
+
+    <!-- Main content container -->
+    <div class="container mx-auto p-6">
+        <!-- Main content pages container -->
+        <div id="pages-container">
+
+            <!-- View Blueprints Page -->
+            <div id="view-page">
+                <main class="w-full">
+                    <div id="blueprint-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        <!-- Blueprints will be rendered here dynamically -->
+                    </div>
+                    <div id="no-blueprints-message" class="hidden text-center text-gray-400 mt-8">
+                        <p>No blueprints found. Upload one to get started!</p>
+                    </div>
+                </main>
+            </div>
+
+            <!-- Upload Blueprint Page -->
+            <div id="upload-page" class="hidden w-full md:w-1/2 mx-auto bg-gray-800 p-6 rounded-lg shadow-md">
+                <h2 class="text-2xl font-semibold mb-4 text-gray-200">Upload New Blueprint</h2>
+
+                <div class="file-upload-container p-6 text-center cursor-pointer mb-4" id="drop-area">
+                    <input type="file" id="file-input" hidden accept=".vcb, .vcbp">
+                    <p id="drop-text" class="text-gray-400 mb-2">Drag & Drop Blueprint File Here</p>
+                    <p class="text-sm text-gray-500">or click to select file</p>
+                    <p class="text-xs text-gray-500 mt-1">Accepted formats: .vcb, .vcbp</p>
+                </div>
+
+                <h3 class="text-lg font-semibold mb-2 text-gray-200">Add a Thumbnail (Optional)</h3>
+                <div class="file-upload-container p-6 text-center cursor-pointer mb-4" id="thumbnail-drop-area">
+                    <input type="file" id="thumbnail-input" hidden accept="image/*">
+                    <p id="thumbnail-drop-text" class="text-gray-400 mb-2">Drag & Drop Thumbnail Here</p>
+                    <p class="text-sm text-gray-500">or click to select file or paste from clipboard</p>
+                    <p class="text-xs text-gray-500 mt-1">Accepted formats: .jpg, .png, etc.</p>
+                </div>
+                <img id="thumbnail-preview" class="hidden w-24 h-24 object-cover rounded-lg mx-auto mb-4" src="#" alt="Thumbnail Preview">
+
+                <input type="text" id="blueprint-name" placeholder="Blueprint Name (optional)" class="p-2 border border-gray-600 rounded-lg w-full mt-4">
+
+                <input type="text" id="blueprint-description" placeholder="Short Description (optional)" class="p-2 border border-gray-600 rounded-lg w-full mt-4">
+
+                <input type="text" id="blueprint-tags" placeholder="Tags (e.g., CPU, 8-bit, clock)" class="p-2 border border-gray-600 rounded-lg w-full mt-4">
+
+                <button id="upload-btn" class="w-full mt-4 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors">Upload Blueprint</button>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- Modal for blueprint details, with increased max-w class -->
+    <div id="blueprint-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden items-center justify-center p-4">
+        <div class="bg-gray-800 rounded-lg p-6 max-w-4xl w-full">
+            <div class="flex justify-between items-start mb-4">
+                <h3 id="modal-title" class="text-2xl font-bold text-gray-200"></h3>
+                <button id="modal-close-btn" class="text-gray-400 hover:text-gray-200 text-2xl font-bold">&times;</button>
+            </div>
+            <!-- The modal description now uses a specific class to allow wrapping -->
+            <p id="modal-description" class="text-gray-400 mb-4 modal-description-text"></p>
+            <div class="mb-4 text-gray-400" id="modal-tags"></div>
+            <div class="flex justify-end mt-4 space-x-2">
+                <button id="modal-download-btn" class="download-btn">Download</button>
+                <button id="modal-edit-btn" class="px-4 py-2 rounded-lg text-white bg-blue-500 hover:bg-blue-600">Settings</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal for password verification for editing -->
+    <div id="password-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden items-center justify-center p-4">
+        <div class="bg-gray-800 rounded-lg p-6 max-w-md w-full">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-xl font-bold text-gray-200">Enter Password to Edit</h3>
+                <button id="password-modal-close-btn" class="text-gray-400 hover:text-gray-200 text-2xl font-bold">&times;</button>
+            </div>
+            <input type="password" id="access-password" placeholder="Enter password" class="p-2 border border-gray-600 rounded-lg w-full mb-4">
+            <div class="flex justify-end">
+                <button id="password-submit-btn" class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700">Submit</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal for editing/deleting blueprints -->
+    <div id="edit-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden items-center justify-center p-4">
+        <div class="bg-gray-800 rounded-lg p-6 max-w-2xl w-full">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-2xl font-bold text-gray-200">Edit Blueprint</h3>
+                <button id="edit-modal-close-btn" class="text-gray-400 hover:text-gray-200 text-2xl font-bold">&times;</button>
+            </div>
+
+            <input type="text" id="edit-name" placeholder="Blueprint Name" class="p-2 border border-gray-600 rounded-lg w-full mb-4">
+            <input type="text" id="edit-description" placeholder="Short Description" class="p-2 border border-gray-600 rounded-lg w-full mb-4">
+            <input type="text" id="edit-tags" placeholder="Tags (e.g., CPU, 8-bit, clock)" class="p-2 border border-gray-600 rounded-lg w-full mb-4">
+
+            <h4 class="text-lg font-semibold mb-2 text-gray-200">Update Thumbnail (Optional)</h4>
+            <div class="file-upload-container p-6 text-center cursor-pointer mb-4" id="edit-thumbnail-drop-area">
+                <input type="file" id="edit-thumbnail-input" hidden accept="image/*">
+                <p id="edit-thumbnail-drop-text" class="text-gray-400 mb-2">Drag & Drop New Thumbnail Here</p>
+                <p class="text-sm text-gray-500">or click to select file or paste from clipboard</p>
+            </div>
+            <img id="edit-thumbnail-preview" class="hidden w-24 h-24 object-cover rounded-lg mx-auto mb-4" src="#" alt="Thumbnail Preview">
+
+            <div class="flex justify-end mt-4 space-x-2">
+                <button id="save-btn" class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors">Save Changes</button>
+            </div>
+
+            <hr class="border-t border-gray-600 my-4">
+
+            <h4 class="text-lg font-semibold text-gray-200 mb-2">Delete Blueprint</h4>
+            <p class="text-sm text-gray-400 mb-2">To delete this blueprint, type 'delete' to confirm.</p>
+            <input type="text" id="delete-confirmation" placeholder="Type 'delete' to confirm" class="p-2 border border-gray-600 rounded-lg w-full mb-2">
+            <button id="delete-btn" class="w-full bg-red-600 text-white px-4 py-2 rounded-lg hover:bg-red-700 transition-colors">Delete Blueprint</button>
+        </div>
+    </div>
+
+    <!-- Custom alert/message box -->
+    <div id="message-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden items-center justify-center p-4">
+        <div class="bg-gray-800 rounded-lg p-6 max-w-md w-full">
+            <h3 class="text-xl font-bold mb-4 text-gray-200">Notification</h3>
+            <p id="message-text" class="text-gray-400 mb-4"></p>
+            <div class="flex justify-end">
+                <button id="message-close-btn" class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700">OK</button>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, onSnapshot, collection, addDoc, doc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getStorage, ref, uploadString, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-storage.js";
+
+        const firebaseConfig = {
+          apiKey: "AIzaSyBjl8elyzJltDlj-Vd17C1keONDFj-P8tA",
+          authDomain: "vcb-blueprints.firebaseapp.com",
+          projectId: "vcb-blueprints",
+          storageBucket: "vcb-blueprints.firebasestorage.app",
+          messagingSenderId: "791806174915",
+          appId: "1:791806174915:web:022c62e173f966b98c6476",
+          measurementId: "G-RX1FQVDDW9"
+        };
+        const appId = firebaseConfig.projectId;
+
+        let app, db, auth, storage, userId, blueprints = [];
+        let currentBlueprintContent = ''; // Variable to hold the content for copying
+        let currentThumbnailData = null; // Variable to hold the Base64 thumbnail data
+        let editingBlueprintId = null; // ID of the blueprint currently being edited
+        let editingThumbnailUrl = null; // URL of the thumbnail for the blueprint being edited
+
+        // DOM elements
+        const pagesContainer = document.getElementById('pages-container');
+        const viewPage = document.getElementById('view-page');
+        const uploadPage = document.getElementById('upload-page');
+        const blueprintGrid = document.getElementById('blueprint-grid');
+        const noBlueprintsMessage = document.getElementById('no-blueprints-message');
+        const searchBar = document.getElementById('search-bar');
+        const dropArea = document.getElementById('drop-area');
+        const fileInput = document.getElementById('file-input');
+        const thumbnailDropArea = document.getElementById('thumbnail-drop-area');
+        const thumbnailInput = document.getElementById('thumbnail-input');
+        const thumbnailPreview = document.getElementById('thumbnail-preview');
+        const blueprintNameInput = document.getElementById('blueprint-name');
+        const blueprintDescriptionInput = document.getElementById('blueprint-description');
+        const blueprintTagsInput = document.getElementById('blueprint-tags');
+        const uploadBtn = document.getElementById('upload-btn');
+        const blueprintModal = document.getElementById('blueprint-modal');
+        const modalTitle = document.getElementById('modal-title');
+        const modalDescription = document.getElementById('modal-description');
+        const modalTags = document.getElementById('modal-tags');
+        const modalCloseBtn = document.getElementById('modal-close-btn');
+        const modalDownloadBtn = document.getElementById('modal-download-btn');
+        const modalEditBtn = document.getElementById('modal-edit-btn');
+        const navViewBtn = document.getElementById('nav-view-blueprints');
+        const navUploadBtn = document.getElementById('nav-upload-blueprint');
+        const navDownloadAllBtn = document.getElementById('nav-download-all');
+        const messageModal = document.getElementById('message-modal');
+        const messageText = document.getElementById('message-text');
+        const messageCloseBtn = document.getElementById('message-close-btn');
+
+        // New DOM elements for edit and password modals
+        const passwordModal = document.getElementById('password-modal');
+        const accessPasswordInput = document.getElementById('access-password');
+        const passwordModalCloseBtn = document.getElementById('password-modal-close-btn');
+        const passwordSubmitBtn = document.getElementById('password-submit-btn');
+
+        const editModal = document.getElementById('edit-modal');
+        const editNameInput = document.getElementById('edit-name');
+        const editDescriptionInput = document.getElementById('edit-description');
+        const editTagsInput = document.getElementById('edit-tags');
+        const editThumbnailDropArea = document.getElementById('edit-thumbnail-drop-area');
+        const editThumbnailInput = document.getElementById('edit-thumbnail-input');
+        const editThumbnailPreview = document.getElementById('edit-thumbnail-preview');
+        const editModalCloseBtn = document.getElementById('edit-modal-close-btn');
+        const saveBtn = document.getElementById('save-btn');
+        const deleteBtn = document.getElementById('delete-btn');
+        const deleteConfirmationInput = document.getElementById('delete-confirmation');
+
+        // Initialize Firebase and Authentication
+        const setupFirebase = async () => {
+            if (!firebaseConfig) {
+                showMessage('Firebase config not found. Cannot connect to database.');
+                return;
+            }
+            try {
+                app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                storage = getStorage(app); // Initialize Firebase Storage
+
+                await signInAnonymously(auth);
+
+                // Auth state listener
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        // Attach real-time listeners for blueprints
+                        const blueprintsCollectionRef = collection(db, `artifacts/${appId}/public/data/blueprints`);
+                        onSnapshot(blueprintsCollectionRef, (querySnapshot) => {
+                            blueprints = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                            renderBlueprints(blueprints);
+                        });
+                    } else {
+                        // User is signed out.
+                        showMessage('Authentication failed. Please reload the page.');
+                        userId = null;
+                    }
+                });
+            } catch (error) {
+                console.error("Firebase setup error:", error);
+                showMessage(`Failed to initialize Firebase: ${error.message}`);
+            }
+        };
+
+        // --- UI Logic ---
+
+        // Function to show a specific page and hide others
+        const showPage = (pageId) => {
+            const pages = pagesContainer.children;
+            for (let page of pages) {
+                if (page.id === pageId) {
+                    page.classList.remove('hidden');
+                } else {
+                    page.classList.add('hidden');
+                }
+            }
+        };
+
+        // Render blueprints to the grid
+        const renderBlueprints = (filteredBlueprints) => {
+            blueprintGrid.innerHTML = '';
+            if (filteredBlueprints.length === 0) {
+                noBlueprintsMessage.classList.remove('hidden');
+            } else {
+                noBlueprintsMessage.classList.add('hidden');
+                filteredBlueprints.forEach(blueprint => {
+                    const card = document.createElement('div');
+                    card.className = 'blueprint-card';
+                    card.innerHTML = `
+                        ${blueprint.thumbnail ? `<img src="${blueprint.thumbnail}" alt="Blueprint Thumbnail" class="thumbnail-img">` : ''}
+                        <h3 class="text-xl font-semibold mb-2 text-gray-200">${blueprint.name || 'Untitled Blueprint'}</h3>
+                        <!-- Description now uses truncate-text class -->
+                        <p class="text-sm text-gray-400 mb-2 truncate-text">${blueprint.description || ''}</p>
+                        <div class="flex flex-wrap gap-1 mb-4">
+                            ${(blueprint.tags || []).map(tag => `<span class="bg-gray-600 text-gray-200 text-xs font-medium px-2 py-1 rounded-full">${tag}</span>`).join('')}
+                        </div>
+                        <div class="flex justify-between items-center mt-4 space-x-2">
+                            <button class="copy-btn bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors" data-id="${blueprint.id}">Copy</button>
+                            <button class="view-details-btn px-4 py-2 rounded-lg text-white bg-blue-500 hover:bg-blue-600" data-id="${blueprint.id}">View Details</button>
+                        </div>
+                    `;
+                    blueprintGrid.appendChild(card);
+                });
+            }
+        };
+
+        // Show a custom message modal
+        const showMessage = (message) => {
+            messageText.textContent = message;
+            messageModal.classList.remove('hidden');
+            messageModal.classList.add('flex');
+        };
+
+        // Hide the custom message modal
+        const hideMessage = () => {
+            messageModal.classList.add('hidden');
+            messageModal.classList.remove('flex');
+        };
+
+        // Show blueprint details modal
+        const showBlueprintModal = (blueprint) => {
+            modalTitle.textContent = blueprint.name || 'Untitled Blueprint';
+            modalDescription.textContent = blueprint.description || '';
+            modalTags.innerHTML = (blueprint.tags || []).map(tag => `<span class="bg-gray-600 text-gray-200 text-xs font-medium px-2 py-1 rounded-full">${tag}</span>`).join('');
+
+            // Set data attributes for download and edit buttons
+            modalDownloadBtn.dataset.id = blueprint.id;
+            modalEditBtn.dataset.id = blueprint.id;
+
+            blueprintModal.classList.remove('hidden');
+            blueprintModal.classList.add('flex');
+        };
+
+        // Hide blueprint details modal
+        const hideBlueprintModal = () => {
+            blueprintModal.classList.add('hidden');
+            blueprintModal.classList.remove('flex');
+            // Clear data attributes
+            modalDownloadBtn.removeAttribute('data-id');
+            modalEditBtn.removeAttribute('data-id');
+        };
+
+        // Show password verification modal
+        const showPasswordModal = () => {
+            passwordModal.classList.remove('hidden');
+            passwordModal.classList.add('flex');
+            accessPasswordInput.focus();
+        };
+
+        // Hide password verification modal
+        const hidePasswordModal = () => {
+            passwordModal.classList.add('hidden');
+            passwordModal.classList.remove('flex');
+            accessPasswordInput.value = '';
+        };
+
+        // Show edit modal and populate with data
+        const showEditModal = (blueprint) => {
+            editingBlueprintId = blueprint.id;
+            editingThumbnailUrl = blueprint.thumbnail || null; // Store the current URL for deletion
+            editNameInput.value = blueprint.name || '';
+            editDescriptionInput.value = blueprint.description || '';
+            editTagsInput.value = (blueprint.tags || []).join(', ');
+
+            if (blueprint.thumbnail) {
+                editThumbnailPreview.src = blueprint.thumbnail;
+                editThumbnailPreview.classList.remove('hidden');
+                document.getElementById('edit-thumbnail-drop-text').textContent = 'Thumbnail already exists. Drag & Drop or paste to replace.';
+            } else {
+                editThumbnailPreview.classList.add('hidden');
+                editThumbnailPreview.src = '#';
+                document.getElementById('edit-thumbnail-drop-text').textContent = 'Drag & Drop New Thumbnail Here';
+            }
+            currentThumbnailData = null; // Reset current thumbnail data for new upload
+            deleteConfirmationInput.value = '';
+
+            editModal.classList.remove('hidden');
+            editModal.classList.add('flex');
+        };
+
+        // Hide edit modal
+        const hideEditModal = () => {
+            editingBlueprintId = null;
+            editingThumbnailUrl = null;
+            editModal.classList.add('hidden');
+            editModal.classList.remove('flex');
+        };
+
+        // Filter blueprints based on fuzzy search query
+        const filterBlueprints = () => {
+            const query = searchBar.value.trim();
+            if (query === '') {
+                renderBlueprints(blueprints);
+                return;
+            }
+
+            // Configure Fuse.js options for fuzzy search
+            const options = {
+                keys: ['name', 'description', 'tags'],
+                includeScore: true,
+                threshold: 0.4 // Adjust this for stricter (0.0) or more lenient (1.0) search
+            };
+
+            const fuse = new Fuse(blueprints, options);
+            const result = fuse.search(query);
+            const filtered = result.map(item => item.item); // Extract the original blueprint objects
+
+            renderBlueprints(filtered);
+        };
+
+        // --- File Upload Logic ---
+
+        // Handle drag and drop events for blueprint file
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            dropArea.addEventListener(eventName, e => {
+                e.preventDefault();
+                e.stopPropagation();
+            }, false);
+        });
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropArea.addEventListener(eventName, () => dropArea.classList.add('drag-over'), false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropArea.addEventListener(eventName, () => dropArea.classList.remove('drag-over'), false);
+        });
+
+        dropArea.addEventListener('drop', e => {
+            fileInput.files = e.dataTransfer.files;
+            handleFileSelection(e.dataTransfer.files[0]);
+        }, false);
+
+        dropArea.addEventListener('click', () => {
+            fileInput.click();
+        });
+
+        fileInput.addEventListener('change', e => {
+            handleFileSelection(e.target.files[0]);
+        });
+
+        const handleFileSelection = (file) => {
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const content = e.target.result;
+                const dropText = document.getElementById('drop-text');
+                dropText.textContent = `File selected: ${file.name}`;
+                blueprintNameInput.value = file.name.split('.')[0];
+                blueprintNameInput.dataset.content = content; // Store plain text content
+            };
+            reader.readAsText(file);
+        };
+
+        // Handle thumbnail file selection (from drag/drop or click)
+        const handleThumbnailSelection = (file, isEditModal = false) => {
+            if (!file || !file.type.startsWith('image/')) {
+                showMessage('Please select a valid image file.');
+                return;
+            }
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                currentThumbnailData = { file, base64: e.target.result }; // Store file and Base64 data
+                if (isEditModal) {
+                    editThumbnailPreview.src = currentThumbnailData.base64;
+                    editThumbnailPreview.classList.remove('hidden');
+                    document.getElementById('edit-thumbnail-drop-text').textContent = 'New thumbnail selected!';
+                } else {
+                    thumbnailPreview.src = currentThumbnailData.base64;
+                    thumbnailPreview.classList.remove('hidden');
+                    document.getElementById('thumbnail-drop-text').textContent = 'Thumbnail selected!';
+                }
+            };
+            reader.readAsDataURL(file);
+        };
+
+        // Handle paste event for thumbnail on upload page
+        thumbnailDropArea.addEventListener('paste', (e) => {
+            e.preventDefault();
+            const items = (e.clipboardData || e.originalEvent.clipboardData).items;
+            for (const item of items) {
+                if (item.type.startsWith('image/')) {
+                    const blob = item.getAsFile();
+                    handleThumbnailSelection(blob);
+                    return;
+                }
+            }
+            showMessage('Pasted item is not an image.');
+        });
+
+        // Handle drag and drop for thumbnail on upload page
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            thumbnailDropArea.addEventListener(eventName, e => {
+                e.preventDefault();
+                e.stopPropagation();
+            }, false);
+        });
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            thumbnailDropArea.addEventListener(eventName, () => thumbnailDropArea.classList.add('drag-over'), false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            thumbnailDropArea.addEventListener(eventName, () => thumbnailDropArea.classList.remove('drag-over'), false);
+        });
+
+        thumbnailDropArea.addEventListener('drop', e => {
+            thumbnailInput.files = e.dataTransfer.files;
+            handleThumbnailSelection(e.dataTransfer.files[0]);
+        }, false);
+
+        thumbnailDropArea.addEventListener('click', () => {
+            thumbnailInput.click();
+        });
+
+        thumbnailInput.addEventListener('change', e => {
+            handleThumbnailSelection(e.target.files[0]);
+        });
+
+        // Handle paste and drag/drop for thumbnail on edit modal
+        editThumbnailDropArea.addEventListener('paste', (e) => {
+            e.preventDefault();
+            const items = (e.clipboardData || e.originalEvent.clipboardData).items;
+            for (const item of items) {
+                if (item.type.startsWith('image/')) {
+                    const blob = item.getAsFile();
+                    handleThumbnailSelection(blob, true);
+                    return;
+                }
+            }
+            showMessage('Pasted item is not an image.');
+        });
+
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            editThumbnailDropArea.addEventListener(eventName, e => {
+                e.preventDefault();
+                e.stopPropagation();
+            }, false);
+        });
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            editThumbnailDropArea.addEventListener(eventName, () => editThumbnailDropArea.classList.add('drag-over'), false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            editThumbnailDropArea.addEventListener(eventName, () => editThumbnailDropArea.classList.remove('drag-over'), false);
+        });
+
+        editThumbnailDropArea.addEventListener('drop', e => {
+            editThumbnailInput.files = e.dataTransfer.files;
+            handleThumbnailSelection(e.dataTransfer.files[0], true);
+        }, false);
+
+        editThumbnailDropArea.addEventListener('click', () => {
+            editThumbnailInput.click();
+        });
+
+        editThumbnailInput.addEventListener('change', e => {
+            handleThumbnailSelection(e.target.files[0], true);
+        });
+
+        // Upload a blueprint to Firestore
+        const uploadBlueprint = async () => {
+            const content = blueprintNameInput.dataset.content;
+            if (!content) {
+                showMessage('Please select a blueprint file to upload.');
+                return;
+            }
+
+            const name = blueprintNameInput.value.trim();
+            const description = blueprintDescriptionInput.value.trim();
+            const tags = blueprintTagsInput.value.split(',').map(tag => tag.trim()).filter(tag => tag.length > 0);
+
+            if (!name) {
+                showMessage('Please provide a name for the blueprint.');
+                return;
+            }
+
+            try {
+                let thumbnailUrl = null;
+                if (currentThumbnailData) {
+                    const thumbnailRef = ref(storage, `blueprints/thumbnails/${Date.now()}_${currentThumbnailData.file.name}`);
+                    const uploadTask = await uploadString(thumbnailRef, currentThumbnailData.base64, 'data_url');
+                    thumbnailUrl = await getDownloadURL(uploadTask.ref);
+                }
+
+                const collectionRef = collection(db, `artifacts/${appId}/public/data/blueprints`);
+                await addDoc(collectionRef, {
+                    name,
+                    description,
+                    tags,
+                    content,
+                    thumbnail: thumbnailUrl, // Save the URL instead of raw data
+                    createdAt: new Date().toISOString(),
+                    owner: userId
+                });
+                showMessage('Blueprint uploaded successfully!');
+                // Reset form and thumbnail preview
+                blueprintNameInput.value = '';
+                blueprintDescriptionInput.value = '';
+                blueprintTagsInput.value = '';
+                document.getElementById('drop-text').textContent = 'Drag & Drop Blueprint File Here';
+                blueprintNameInput.removeAttribute('data-content');
+                currentThumbnailData = null;
+                thumbnailPreview.classList.add('hidden');
+                document.getElementById('thumbnail-drop-text').textContent = 'Drag & Drop Thumbnail Here';
+                showPage('view-page');
+            } catch (error) {
+                console.error("Error uploading blueprint:", error);
+                showMessage(`Error uploading blueprint: ${error.message}`);
+            }
+        };
+
+        // Update a blueprint in Firestore
+        const updateBlueprint = async () => {
+            if (!editingBlueprintId) {
+                showMessage('No blueprint selected for editing.');
+                return;
+            }
+
+            const newName = editNameInput.value.trim();
+            const newDescription = editDescriptionInput.value.trim();
+            const newTags = editTagsInput.value.split(',').map(tag => tag.trim()).filter(tag => tag.length > 0);
+
+            if (!newName) {
+                showMessage('Blueprint name cannot be empty.');
+                return;
+            }
+
+            let thumbnailUrl = editingThumbnailUrl; // Default to existing URL
+
+            try {
+                // If a new thumbnail was selected, upload it and get the new URL
+                if (currentThumbnailData) {
+                    const thumbnailRef = ref(storage, `blueprints/thumbnails/${Date.now()}_${currentThumbnailData.file.name}`);
+                    const uploadTask = await uploadString(thumbnailRef, currentThumbnailData.base64, 'data_url');
+                    thumbnailUrl = await getDownloadURL(uploadTask.ref);
+
+                    // If there was an old thumbnail, delete it to clean up storage
+                    if (editingThumbnailUrl) {
+                        try {
+                            const oldRef = ref(storage, editingThumbnailUrl);
+                            await deleteObject(oldRef);
+                        } catch (e) {
+                            console.warn("Failed to delete old thumbnail, might not exist or permissions issue:", e);
+                        }
+                    }
+                }
+
+                const docRef = doc(db, `artifacts/${appId}/public/data/blueprints`, editingBlueprintId);
+                await updateDoc(docRef, {
+                    name: newName,
+                    description: newDescription,
+                    tags: newTags,
+                    thumbnail: thumbnailUrl // Save the new URL (or the old one)
+                });
+                showMessage('Blueprint updated successfully!');
+                hideEditModal();
+            } catch (error) {
+                console.error("Error updating blueprint:", error);
+                showMessage(`Error updating blueprint: ${error.message}`);
+            }
+        };
+
+        // Delete a blueprint from Firestore
+        const deleteBlueprint = async () => {
+            if (!editingBlueprintId) {
+                showMessage('No blueprint selected for deletion.');
+                return;
+            }
+
+            const confirmationText = deleteConfirmationInput.value.toLowerCase();
+            const correctConfirmation = 'delete';
+
+            if (confirmationText !== correctConfirmation) {
+                showMessage("Incorrect confirmation. Please type 'delete' to proceed.");
+                return;
+            }
+
+            try {
+                // Delete the thumbnail from storage if it exists
+                const blueprintToDelete = blueprints.find(bp => bp.id === editingBlueprintId);
+                if (blueprintToDelete && blueprintToDelete.thumbnail) {
+                    const thumbnailRef = ref(storage, blueprintToDelete.thumbnail);
+                    try {
+                        await deleteObject(thumbnailRef);
+                    } catch (e) {
+                        console.warn("Failed to delete thumbnail from storage:", e);
+                    }
+                }
+
+                const docRef = doc(db, `artifacts/${appId}/public/data/blueprints`, editingBlueprintId);
+                await deleteDoc(docRef);
+                showMessage('Blueprint deleted successfully!');
+                hideEditModal();
+            } catch (error) {
+                console.error("Error deleting blueprint:", error);
+                showMessage(`Error deleting blueprint: ${error.message}`);
+            }
+        };
+
+        // Function to download all blueprints as a single ZIP file
+        const downloadAllBlueprints = async () => {
+            if (blueprints.length === 0) {
+                showMessage('There are no blueprints to download!');
+                return;
+            }
+
+            showMessage('Preparing your blueprints for download...');
+
+            const zip = new JSZip();
+            blueprints.forEach(blueprint => {
+                // Add each blueprint's content to the zip file
+                // Use a default filename if the name is not available
+                const fileName = `${blueprint.name || 'untitled_blueprint'}_${blueprint.id.substring(0, 8)}.vcbp`;
+                zip.file(fileName, blueprint.content);
+            });
+
+            // Generate the ZIP file as a Blob and trigger the download
+            const zipFileName = `All_Blueprints_${new Date().toISOString().split('T')[0]}.zip`;
+            zip.generateAsync({ type: "blob" }).then(function(content) {
+                saveAs(content, zipFileName);
+                showMessage('Download complete!');
+            }).catch(error => {
+                console.error("Error generating ZIP file:", error);
+                showMessage('Failed to create the ZIP file. Please try again.');
+            });
+        };
+
+
+        // --- Event Listeners ---
+
+        navViewBtn.addEventListener('click', () => showPage('view-page'));
+        navUploadBtn.addEventListener('click', () => showPage('upload-page'));
+        navDownloadAllBtn.addEventListener('click', downloadAllBlueprints);
+        searchBar.addEventListener('input', filterBlueprints);
+        uploadBtn.addEventListener('click', uploadBlueprint);
+        messageCloseBtn.addEventListener('click', hideMessage);
+        modalCloseBtn.addEventListener('click', hideBlueprintModal);
+        passwordModalCloseBtn.addEventListener('click', () => {
+            editingBlueprintId = null; // Clear the ID if the user cancels
+            hidePasswordModal();
+        });
+        editModalCloseBtn.addEventListener('click', hideEditModal);
+        saveBtn.addEventListener('click', updateBlueprint);
+        deleteBtn.addEventListener('click', deleteBlueprint);
+
+        modalDownloadBtn.addEventListener('click', () => {
+            const blueprintId = modalDownloadBtn.dataset.id;
+            const blueprint = blueprints.find(bp => bp.id === blueprintId);
+            if (blueprint) {
+                const content = blueprint.content;
+                const blob = new Blob([content], { type: "text/plain" });
+                const a = document.createElement("a");
+                a.href = URL.createObjectURL(blob);
+                a.download = `${blueprint.name || 'untitled'}.vcbp`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(a.href);
+            }
+        });
+
+        modalEditBtn.addEventListener('click', () => {
+            const blueprintId = modalEditBtn.dataset.id;
+            editingBlueprintId = blueprintId; // Store blueprint ID here for password check
+            hideBlueprintModal();
+            showPasswordModal();
+        });
+
+        passwordSubmitBtn.addEventListener('click', () => {
+            const password = accessPasswordInput.value;
+            const correctPassword = 'VCBest';
+            if (password === correctPassword) {
+                hidePasswordModal();
+                const blueprint = blueprints.find(bp => bp.id === editingBlueprintId);
+                if (blueprint) {
+                    showEditModal(blueprint);
+                } else {
+                    showMessage('Blueprint not found. Please try again.');
+                }
+            } else {
+                showMessage('Incorrect password.');
+            }
+        });
+
+        blueprintGrid.addEventListener('click', (e) => {
+            const viewDetailsBtn = e.target.closest('.view-details-btn');
+            const copyBtn = e.target.closest('.copy-btn');
+            const blueprintId = viewDetailsBtn?.dataset.id || copyBtn?.dataset.id;
+
+            if (blueprintId) {
+                const blueprint = blueprints.find(bp => bp.id === blueprintId);
+                if (blueprint) {
+                    if (viewDetailsBtn) {
+                        showBlueprintModal(blueprint);
+                    } else if (copyBtn) {
+                        const tempInput = document.createElement('textarea');
+                        tempInput.value = blueprint.content;
+                        document.body.appendChild(tempInput);
+                        tempInput.select();
+                        document.execCommand('copy');
+                        document.body.removeChild(tempInput);
+                        showMessage('Blueprint content copied to clipboard!');
+                    }
+                }
+            }
+        });
+
+        // Initial setup
+        window.onload = () => {
+            setupFirebase();
+            showPage('view-page');
+        };
+
+    </script>
+</body>
+</html>
